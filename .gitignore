@@ -1,0 +1,29 @@
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# FreeBuff
+.freebuff/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# IDE and editor
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.temp
