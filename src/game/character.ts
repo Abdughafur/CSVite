@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildGun, type GunModel } from './gunModels';
+import { buildGun, isGunAssetGeometry, type GunModel } from './gunModels';
 import { WEAPONS, type HoldClass, type TeamId, type WeaponId } from './weapons';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -190,7 +190,8 @@ export class Character {
   private wasAir = false;
   private reloadT = -1;
   private reloadTotal = 2.4;
-  private magRestY = -0.13;
+  private magRest = new THREE.Vector3(0, -0.13, 0);
+  private magRestRotX = 0;
   private fallX = 1;
   private fallZ = 0;
   private lastDir = { x: 0, z: 1 };
@@ -379,7 +380,8 @@ export class Character {
     this.gun = buildGun(weapon);
     const scale = weapon === 'knife' ? 1.15 : weapon === 'awp' ? 1.0 : 1.02;
     this.gun.group.scale.setScalar(scale);
-    this.magRestY = this.gun.mag.position.y;
+    this.magRest.copy(this.gun.mag.position);
+    this.magRestRotX = this.gun.mag.rotation.x;
     this.weaponPivot.add(this.gun.group);
     this.updateMuzzlePos();
   }
@@ -420,7 +422,8 @@ export class Character {
     if (this.gun) {
       this.gun.group.visible = true;
       this.gun.mag.visible = true;
-      this.gun.mag.position.y = this.magRestY;
+      this.gun.mag.position.copy(this.magRest);
+      this.gun.mag.rotation.x = this.magRestRotX;
     }
   }
 
@@ -559,18 +562,22 @@ export class Character {
       gunZ = dip * (heavy ? 0.4 : 0.55);
       gunX = idleRotX + dip * 0.35;
       gunY = -dip * 0.08;
-      if (this.gun && p > 0.12) {
-        // magazine slides out, then back in. It never pops or vanishes.
-        const out = p < 0.5 ? (p - 0.12) / 0.38 : Math.max(0, 1 - (p - 0.5) / 0.3);
-        this.gun.mag.position.y = this.magRestY - out * 0.22;
-        this.gun.mag.visible = p < 0.86;
+      if (this.gun) {
+        // Magazine glides out and returns with easing; it never pops or vanishes.
+        const raw = p < 0.12 ? 0 : p < 0.5 ? (p - 0.12) / 0.38 : p < 0.88 ? 1 - (p - 0.5) / 0.38 : 0;
+        const out = Math.min(1, Math.max(0, raw));
+        const e = out * out * (3 - 2 * out);
+        this.gun.mag.position.set(this.magRest.x, this.magRest.y - e * 0.24, this.magRest.z - e * 0.035);
+        this.gun.mag.rotation.x = this.magRestRotX + e * 0.32;
+        this.gun.mag.visible = true;
         if (this.hold === 'sniper' && p > 0.5) this.gun.bolt.position.z = 0.03 + Math.sin(p * Math.PI) * 0.04;
       }
     } else {
       if (this.reloadT >= 0) {
         this.reloadT = -1;
         if (this.gun) {
-          this.gun.mag.position.y = this.magRestY;
+          this.gun.mag.position.copy(this.magRest);
+          this.gun.mag.rotation.x = this.magRestRotX;
           this.gun.mag.visible = true;
           this.gun.bolt.position.z = 0;
         }
@@ -614,6 +621,7 @@ export class Character {
       if (
         m.isMesh &&
         m.geometry &&
+        !isGunAssetGeometry(m.geometry) &&
         m.geometry !== boxGeo &&
         m.geometry !== cylGeo &&
         m.geometry !== sphereGeo &&
