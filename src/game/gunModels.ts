@@ -846,81 +846,114 @@ function sleeveMaterial(color: number, shade: number, texture: boolean): THREE.M
   return stdMat(key, c.getHex(), 0.96, 0.0, texture ? 'polymer' : undefined);
 }
 
-/** Detailed gloved arms and sleeves for the AK-47 (gun-space coordinates). */
-function buildAkHands(hands: THREE.Group, sleeveColor: number): void {
-  const M = akMaterials();
-  const sleeve = sleeveMaterial(sleeveColor, 1.0, true);
-  const sleeveShade = sleeveMaterial(sleeveColor, 0.78, true);
-  const specs: PartSpec[] = [];
-  const add = (
+/** Left hand wrist pivot in gun space. The support hand arm rotates around this point. */
+export const AK_LEFT_HAND_PIVOT: [number, number, number] = [-0.050, -0.046, -0.242];
+
+interface HandParts {
+  add: (
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
-    x = 0,
-    y = 0,
-    z = 0,
-    rx = 0,
-    ry = 0,
-    rz = 0,
-  ): void => {
-    specs.push(spec(geometry, material, x, y, z, rx, ry, rz));
-  };
-  const capsule = (
+    x?: number,
+    y?: number,
+    z?: number,
+    rx?: number,
+    ry?: number,
+    rz?: number,
+  ) => void;
+  capsule: (
     r: number,
     len: number,
     material: THREE.Material,
     x: number,
     y: number,
     z: number,
-    rx = 0,
-    ry = 0,
-    rz = 0,
-    radial = 8,
-  ): void => add(capsuleGeo(r, len, radial), material, x, y, z, rx, ry, rz);
+    rx?: number,
+    ry?: number,
+    rz?: number,
+    radial?: number,
+  ) => void;
+}
 
-  // ----- Right hand on the pistol grip --------------------------------------
+function handParts(specs: PartSpec[]): HandParts {
+  const add: HandParts['add'] = (geometry, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    specs.push(spec(geometry, material, x, y, z, rx, ry, rz));
+  };
+  const capsule: HandParts['capsule'] = (r, len, material, x, y, z, rx = 0, ry = 0, rz = 0, radial = 8) =>
+    add(capsuleGeo(r, len, radial), material, x, y, z, rx, ry, rz);
+  return { add, capsule };
+}
+
+/** Detailed gloved arms and sleeves for the AK-47 (gun-space coordinates). */
+function buildAkHands(hands: THREE.Group, sleeveColor: number): void {
+  const M = akMaterials();
+  const sleeve = sleeveMaterial(sleeveColor, 1.0, true);
+  const sleeveShade = sleeveMaterial(sleeveColor, 0.78, true);
+
+  // ----- Right hand on the pistol grip (fixed to the weapon) ----------------
+  const rSpecs: PartSpec[] = [];
+  const r = handParts(rSpecs);
   // Palm on the right side of the grip.
-  add(roundedBoxGeo(0.040, 0.100, 0.076, 0.016), M.glove, 0.036, -0.070, 0.086, -0.28, 0, 0);
+  r.add(roundedBoxGeo(0.040, 0.100, 0.076, 0.016), M.glove, 0.036, -0.070, 0.086, -0.28, 0, 0);
   // Back of hand pad and knuckle guard.
-  add(roundedBoxGeo(0.014, 0.068, 0.056, 0.008), M.glovePanel, 0.053, -0.067, 0.092, -0.28, 0, 0);
+  r.add(roundedBoxGeo(0.014, 0.068, 0.056, 0.008), M.glovePanel, 0.053, -0.067, 0.092, -0.28, 0, 0);
   // Fingers wrapping around the front of the grip.
   const fingerY = [-0.031, -0.056, -0.081, -0.106];
   const fingerZ = [0.068, 0.074, 0.080, 0.086];
   for (let i = 0; i < 4; i++) {
-    capsule(0.0105, 0.048, M.glove, 0.012, fingerY[i], fingerZ[i], 0, 0, 0, 8);
+    r.capsule(0.0105, 0.048, M.glove, 0.012, fingerY[i], fingerZ[i], 0, 0, 0, 8);
     // Knuckle bump at the right end.
-    capsule(0.0115, 0.012, M.glovePanel, 0.040, fingerY[i] + 0.002, fingerZ[i] + 0.004, 0, 0, 0, 8);
+    r.capsule(0.0115, 0.012, M.glovePanel, 0.040, fingerY[i] + 0.002, fingerZ[i] + 0.004, 0, 0, 0, 8);
   }
   // Thumb over the rear of the grip.
-  capsule(0.0115, 0.040, M.glove, -0.002, -0.020, 0.120, 0, 0.25, 0.95, 8);
+  r.capsule(0.0115, 0.040, M.glove, -0.002, -0.020, 0.120, 0, 0.25, 0.95, 8);
   // Glove cuff and forearm sleeve.
   const rWrist: [number, number, number] = [0.045, -0.132, 0.128];
   const rElbow: [number, number, number] = [0.190, -0.420, 0.455];
-  armSegment(specs, M.gloveDark, rWrist, [0.060, -0.160, 0.156], 0.029, 0.031, 10);
-  armSegment(specs, sleeveShade, [0.058, -0.156, 0.151], [0.078, -0.204, 0.202], 0.032, 0.034, 10);
-  armSegment(specs, sleeve, [0.074, -0.195, 0.191], rElbow, 0.031, 0.040, 10);
+  armSegment(rSpecs, M.gloveDark, rWrist, [0.060, -0.160, 0.156], 0.029, 0.031, 10);
+  armSegment(rSpecs, sleeveShade, [0.058, -0.156, 0.151], [0.078, -0.204, 0.202], 0.032, 0.034, 10);
+  armSegment(rSpecs, sleeve, [0.074, -0.195, 0.191], rElbow, 0.031, 0.040, 10);
 
-  // ----- Left hand under the handguard --------------------------------------
+  const right = new THREE.Group();
+  right.name = 'akHandRight';
+  for (const p of mergeParts(`ak-hands-right-${sleeveColor}`, rSpecs)) {
+    right.add(new THREE.Mesh(p.geometry, p.material));
+  }
+  hands.add(right);
+
+  // ----- Left hand under the handguard (animated support hand) --------------
+  const lSpecs: PartSpec[] = [];
+  const l = handParts(lSpecs);
   // Palm under the left side of the handguard.
-  add(roundedBoxGeo(0.042, 0.070, 0.094, 0.016), M.glove, -0.034, -0.012, -0.300, 0, 0, -0.18);
-  add(roundedBoxGeo(0.012, 0.050, 0.068, 0.007), M.glovePanel, -0.055, -0.014, -0.300, 0, 0, -0.18);
+  l.add(roundedBoxGeo(0.042, 0.070, 0.094, 0.016), M.glove, -0.034, -0.012, -0.300, 0, 0, -0.18);
+  l.add(roundedBoxGeo(0.012, 0.050, 0.068, 0.007), M.glovePanel, -0.055, -0.014, -0.300, 0, 0, -0.18);
   // Fingers wrapping under the handguard and up the right side.
   const lFingerZ = [-0.255, -0.282, -0.309, -0.336];
   for (let i = 0; i < 4; i++) {
-    capsule(0.0105, 0.048, M.glove, -0.004, -0.020 - i * 0.001, lFingerZ[i], 0, 0, 0.18, 8);
-    capsule(0.0115, 0.010, M.glovePanel, 0.031, -0.011 - i * 0.001, lFingerZ[i], 0, 0, 0.18, 8);
+    l.capsule(0.0105, 0.048, M.glove, -0.004, -0.020 - i * 0.001, lFingerZ[i], 0, 0, 0.18, 8);
+    l.capsule(0.0115, 0.010, M.glovePanel, 0.031, -0.011 - i * 0.001, lFingerZ[i], 0, 0, 0.18, 8);
   }
   // Thumb along the left side of the handguard.
-  capsule(0.0115, 0.040, M.glove, -0.032, 0.020, -0.278, Math.PI / 2, -0.12, 0, 8);
+  l.capsule(0.0115, 0.040, M.glove, -0.032, 0.020, -0.278, Math.PI / 2, -0.12, 0, 8);
   // Glove cuff and forearm sleeve.
   const lWrist: [number, number, number] = [-0.050, -0.046, -0.242];
-  const lElbow: [number, number, number] = [-0.265, -0.375, 0.060];
-  armSegment(specs, M.gloveDark, lWrist, [-0.066, -0.077, -0.203], 0.029, 0.031, 10);
-  armSegment(specs, sleeveShade, [-0.064, -0.073, -0.208], [-0.087, -0.115, -0.150], 0.032, 0.034, 10);
-  armSegment(specs, sleeve, [-0.083, -0.108, -0.158], lElbow, 0.031, 0.040, 10);
+  // Long forearm so the sleeve always runs off the bottom edge, also while the hand holds the magazine down low.
+  const lElbow: [number, number, number] = [-0.330, -0.600, 0.100];
+  armSegment(lSpecs, M.gloveDark, lWrist, [-0.066, -0.077, -0.203], 0.029, 0.031, 10);
+  armSegment(lSpecs, sleeveShade, [-0.064, -0.073, -0.208], [-0.087, -0.115, -0.150], 0.032, 0.034, 10);
+  armSegment(lSpecs, sleeve, [-0.083, -0.108, -0.158], lElbow, 0.031, 0.040, 10);
 
-  for (const p of mergeParts(`ak-hands-${sleeveColor}`, specs)) {
-    hands.add(new THREE.Mesh(p.geometry, p.material));
+  // The group sits on the wrist pivot, so rotations swing the hand around the
+  // wrist and the baked gun-space geometry stays in place at rest.
+  const left = new THREE.Group();
+  left.name = 'akHandLeft';
+  const pivot = AK_LEFT_HAND_PIVOT;
+  left.position.set(pivot[0], pivot[1], pivot[2]);
+  for (const p of mergeParts(`ak-hands-left-${sleeveColor}`, lSpecs)) {
+    const m = new THREE.Mesh(p.geometry, p.material);
+    m.position.set(-pivot[0], -pivot[1], -pivot[2]);
+    left.add(m);
   }
+  hands.add(left);
 }
 
 /** First person hands and sleeves, placed on the grip and the handguard. */

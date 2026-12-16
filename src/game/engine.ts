@@ -12,6 +12,7 @@ import {
   type SoundKind,
 } from './weapons';
 import { buildGun, buildHands, disposeGunAssets, type GunModel } from './gunModels';
+import { AkReloadController, applyAkReloadPose, type AkReloadRig } from './akReload';
 import { Sfx } from './sfx';
 import { DEFAULT_MATCH, DIFFICULTY, clampBots, splitBots, type MatchConfig } from './match';
 import { DEFAULT_SETTINGS, pixelRatioFor, type GameSettings } from './settings';
@@ -349,8 +350,11 @@ export class GameEngine {
   private viewGun: GunModel | null = null;
   private magBasePos = new THREE.Vector3();
   private magBaseRot = new THREE.Euler();
+  private akReload = new AkReloadController();
+  private akRig: AkReloadRig | null = null;
   private muzzleLight!: THREE.PointLight;
   private muzzleGlow!: THREE.Mesh;
+  private muzzlePlaneGeo = new THREE.PlaneGeometry(0.26, 0.26);
   private muzzleMat = new THREE.MeshBasicMaterial({
     color: 0xffe89a,
     transparent: true,
@@ -450,6 +454,11 @@ export class GameEngine {
   }
 
   private rebuildGun(): void {
+    // A rebuilt gun always starts from a clean reload state.
+    this.akReload.cancel();
+    this.akRig = null;
+    this.gunHolder.position.set(0, 0, 0);
+    this.gunHolder.rotation.set(0, 0, 0);
     while (this.gunHolder.children.length) {
       const c = this.gunHolder.children.pop()!;
       c.removeFromParent();
@@ -458,9 +467,22 @@ export class GameEngine {
     this.magBasePos.copy(this.viewGun.mag.position);
     this.magBaseRot.copy(this.viewGun.mag.rotation);
     this.viewGun.group.scale.setScalar(0.78);
-    this.viewGun.group.add(buildHands(this.sleeveColor(), undefined, this.weapon));
+    const hands = buildHands(this.sleeveColor(), undefined, this.weapon);
+    this.viewGun.group.add(hands);
     this.gunHolder.add(this.viewGun.group);
-    this.muzzleGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), this.muzzleMat);
+    if (this.weapon === 'ak47') {
+      const leftHand = hands.getObjectByName('akHandLeft') ?? null;
+      this.akRig = {
+        mag: this.viewGun.mag,
+        bolt: this.viewGun.bolt,
+        leftHand,
+        magBasePos: this.magBasePos,
+        magBaseRot: this.magBaseRot,
+        handRestPos: leftHand ? leftHand.position.clone() : new THREE.Vector3(),
+        handRestRot: leftHand ? leftHand.rotation.clone() : new THREE.Euler(),
+      };
+    }
+    this.muzzleGlow = new THREE.Mesh(this.muzzlePlaneGeo, this.muzzleMat);
     this.muzzleGlow.position.set(0, 0.02, -0.02);
     this.viewGun.muzzle.add(this.muzzleGlow);
     const [x, y, z] = WEAPONS[this.weapon].view;
@@ -896,6 +918,7 @@ export class GameEngine {
     this.ammo = { ak47: 30, deagle: 7, m249: 100, awp: 5, knife: 0 };
     this.reserve = { ak47: 120, deagle: 49, m249: 200, awp: 30, knife: 0 };
     this.reloadEnd = 0;
+    this.akReload.cancel();
     this.switchT = 0;
     this.scoped = false;
     this.knifeTimer = -1;
@@ -1094,6 +1117,7 @@ export class GameEngine {
     if (this.ammo[this.weapon] >= spec.mag || this.reserve[this.weapon] <= 0) return;
     this.reloadStart = this.time;
     this.reloadEnd = this.time + spec.reloadTime;
+    if (this.weapon === 'ak47') this.akReload.start(spec.reloadTime);
     this.sfx.reload(0);
     window.setTimeout(() => this.sfx.reload(2), Math.round(spec.reloadTime * 600));
     this.emitHud();
@@ -1105,6 +1129,7 @@ export class GameEngine {
     // switching cancels a reload; no ammo is given before it finishes
     if (this.time < this.reloadEnd) {
       this.reloadEnd = 0;
+      this.akReload.cancel();
       this.sfx.reload(0, WEAPONS[this.weapon].sound);
     }
     this.weapon = id;
@@ -1177,6 +1202,7 @@ export class GameEngine {
       this.reserve[this.weapon] -= take;
       this.reloadEnd = 0;
     }
+    if (this.weapon === 'ak47') this.akReload.update(dt);
 
     this.gunKick = Math.max(0, this.gunKick - dt * 7);
     this.muzzleT = Math.max(0, this.muzzleT - dt);
@@ -1650,38 +1676,37 @@ export class GameEngine {
     this.viewmodel.position.y += (targetY + sway - this.viewmodel.position.y) * k;
     this.viewmodel.position.z += (targetZ - this.viewmodel.position.z) * k;
 
+    const isAk = this.weapon === 'ak47';
     const reloading = this.reloadEnd > 0;
-    const reloadT = reloading ? (this.time - this.reloadStart) / Math.max(0.1, this.reloadEnd - this.reloadStart) : 0;
-    const dip = reloading ? Math.sin(Math.min(1, reloadT) * Math.PI) : 0;
+    // The AK uses the dedicated reload timeline. Other weapons keep the old dip.
+    const reloadT = !isAk && reloading ? (this.time - this.reloadStart) / Math.max(0.1, this.reloadEnd - this.reloadStart) : 0;
+    const dip = reloading && !isAk ? Math.sin(Math.min(1, reloadT) * Math.PI) : 0;
 
     const swing = this.knifeSwing;
-    const cant = this.aiming && this.weapon === 'ak47' ? 0 : spec.melee ? -0.22 : spec.hold === 'pistol' ? -0.015 : -0.03;
+    const cant = this.aiming && isAk ? 0 : spec.melee ? -0.22 : spec.hold === 'pistol' ? -0.015 : -0.03;
     const baseYaw = this.aiming ? 0 : spec.melee ? 0.1 : spec.hold === 'pistol' ? 0.18 : 0.3;
     this.viewmodel.rotation.x = this.gunKick * 0.12 + dip * 0.7 - swing * 0.45;
     this.viewmodel.rotation.z = cant + this.gunKick * 0.03 + dip * 0.45 + swing * 0.7;
     this.viewmodel.rotation.y = dip * 0.25 + swing * 0.3 + baseYaw;
     this.viewmodel.position.y -= dip * 0.16 - swing * 0.06;
 
+    if (isAk) {
+      // If the reload ended without the controller finishing (for example a pause),
+      // clear the animation so the gun never stays in a reload pose.
+      if (this.akReload.active && !reloading) this.akReload.cancel();
+      // The reload pose moves the gun holder, not the viewmodel, so the base
+      // hip / ADS position smoothing stays unchanged.
+      const pose = this.akReload.pose;
+      this.gunHolder.position.set(pose.weaponX, pose.weaponY, pose.weaponZ);
+      this.gunHolder.rotation.set(pose.weaponRotX, pose.weaponRotY, pose.weaponRotZ);
+    }
+
     if (this.viewGun) {
       if (spec.melee) {
         this.viewGun.mag.visible = false;
         this.viewGun.bolt.position.z = 0;
-      } else if (this.weapon === 'ak47') {
-        // AK magazine: separate prop that glides out of view and returns to its exact rest transform.
-        let k = 0;
-        if (reloading) {
-          const p = Math.min(1, Math.max(0, reloadT));
-          if (p > 0.10 && p < 0.90) {
-            const c = p < 0.5 ? (p - 0.10) / 0.40 : 1 - (p - 0.5) / 0.40;
-            const t = Math.min(1, Math.max(0, c));
-            k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-          }
-        }
-        const m = this.viewGun.mag;
-        m.position.set(this.magBasePos.x, this.magBasePos.y - k * 0.30, this.magBasePos.z - k * 0.045);
-        m.rotation.set(this.magBaseRot.x + k * 0.32, this.magBaseRot.y, this.magBaseRot.z - k * 0.10);
-        m.visible = true;
-        this.viewGun.bolt.position.z = this.gunKick * 0.05;
+      } else if (isAk) {
+        if (this.akRig) applyAkReloadPose(this.akRig, this.akReload.pose, this.gunKick * 0.05);
       } else {
         // the magazine slides out then back; it never vanishes instantly
         const out = dip > 0.12 ? Math.min(1, (dip - 0.1) * 1.6) : 0;
