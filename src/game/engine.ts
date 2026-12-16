@@ -11,7 +11,7 @@ import {
   type WeaponId,
   type SoundKind,
 } from './weapons';
-import { buildGun, buildHands, type GunModel } from './gunModels';
+import { buildGun, buildHands, disposeGunAssets, type GunModel } from './gunModels';
 import { Sfx } from './sfx';
 import { DEFAULT_MATCH, DIFFICULTY, clampBots, splitBots, type MatchConfig } from './match';
 import { DEFAULT_SETTINGS, pixelRatioFor, type GameSettings } from './settings';
@@ -347,6 +347,8 @@ export class GameEngine {
   private viewmodel = new THREE.Group();
   private gunHolder = new THREE.Group();
   private viewGun: GunModel | null = null;
+  private magBasePos = new THREE.Vector3();
+  private magBaseRot = new THREE.Euler();
   private muzzleLight!: THREE.PointLight;
   private muzzleGlow!: THREE.Mesh;
   private muzzleMat = new THREE.MeshBasicMaterial({
@@ -453,8 +455,10 @@ export class GameEngine {
       c.removeFromParent();
     }
     this.viewGun = buildGun(this.weapon);
+    this.magBasePos.copy(this.viewGun.mag.position);
+    this.magBaseRot.copy(this.viewGun.mag.rotation);
     this.viewGun.group.scale.setScalar(0.78);
-    this.viewGun.group.add(buildHands(this.sleeveColor()));
+    this.viewGun.group.add(buildHands(this.sleeveColor(), undefined, this.weapon));
     this.gunHolder.add(this.viewGun.group);
     this.muzzleGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), this.muzzleMat);
     this.muzzleGlow.position.set(0, 0.02, -0.02);
@@ -986,6 +990,7 @@ export class GameEngine {
     window.removeEventListener('mousemove', this.onMouseMove);
     this.sfx.stopAmbient();
     this.renderer.dispose();
+    disposeGunAssets();
   }
 
   applySettings(s: GameSettings): void {
@@ -1626,9 +1631,19 @@ export class GameEngine {
     const sway = Math.cos(this.bobPhase * 0.5) * 0.01 * (moving ? 1 : 0);
 
     const target = this.aiming ? spec.ads : spec.view;
-    const targetX = target[0] + (this.aiming ? 0 : sway * 0.4);
-    const targetY = target[1] + bob;
-    const targetZ = target[2] + this.gunKick * 0.04;
+    let baseX = target[0];
+    let baseY = target[1];
+    let baseZ = target[2];
+    if (this.weapon === 'ak47' && !this.aiming) {
+      // Portrait screens: pull the rifle toward the centre so it stays in frame.
+      const narrow = Math.max(0, Math.min(1, (0.9 - this.camera.aspect) / 0.5));
+      baseX -= narrow * 0.17;
+      baseY += narrow * 0.03;
+      baseZ += narrow * 0.08;
+    }
+    const targetX = baseX + (this.aiming ? 0 : sway * 0.4);
+    const targetY = baseY + bob;
+    const targetZ = baseZ + this.gunKick * 0.04;
 
     const k = Math.min(1, dt * 12);
     this.viewmodel.position.x += (targetX - this.viewmodel.position.x) * k;
@@ -1640,7 +1655,7 @@ export class GameEngine {
     const dip = reloading ? Math.sin(Math.min(1, reloadT) * Math.PI) : 0;
 
     const swing = this.knifeSwing;
-    const cant = spec.melee ? -0.22 : spec.hold === 'pistol' ? -0.015 : -0.03;
+    const cant = this.aiming && this.weapon === 'ak47' ? 0 : spec.melee ? -0.22 : spec.hold === 'pistol' ? -0.015 : -0.03;
     const baseYaw = this.aiming ? 0 : spec.melee ? 0.1 : spec.hold === 'pistol' ? 0.18 : 0.3;
     this.viewmodel.rotation.x = this.gunKick * 0.12 + dip * 0.7 - swing * 0.45;
     this.viewmodel.rotation.z = cant + this.gunKick * 0.03 + dip * 0.45 + swing * 0.7;
@@ -1651,6 +1666,22 @@ export class GameEngine {
       if (spec.melee) {
         this.viewGun.mag.visible = false;
         this.viewGun.bolt.position.z = 0;
+      } else if (this.weapon === 'ak47') {
+        // AK magazine: separate prop that glides out of view and returns to its exact rest transform.
+        let k = 0;
+        if (reloading) {
+          const p = Math.min(1, Math.max(0, reloadT));
+          if (p > 0.10 && p < 0.90) {
+            const c = p < 0.5 ? (p - 0.10) / 0.40 : 1 - (p - 0.5) / 0.40;
+            const t = Math.min(1, Math.max(0, c));
+            k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          }
+        }
+        const m = this.viewGun.mag;
+        m.position.set(this.magBasePos.x, this.magBasePos.y - k * 0.30, this.magBasePos.z - k * 0.045);
+        m.rotation.set(this.magBaseRot.x + k * 0.32, this.magBaseRot.y, this.magBaseRot.z - k * 0.10);
+        m.visible = true;
+        this.viewGun.bolt.position.z = this.gunKick * 0.05;
       } else {
         // the magazine slides out then back; it never vanishes instantly
         const out = dip > 0.12 ? Math.min(1, (dip - 0.1) * 1.6) : 0;
